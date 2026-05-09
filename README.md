@@ -10,7 +10,23 @@ A full-stack weather app built with Next.js and Node.js/Express.
 
 ---
 
-## Setup
+## Deployment
+
+### Backend → Render
+1. New Web Service → connect your repo
+2. Set root directory to `backend`
+3. Build command: `npm install`
+4. Start command: `npm start`
+5. Add environment variables: `OPENWEATHER_API_KEY`, `YOUTUBE_API_KEY`, `GOOGLE_MAPS_API_KEY`
+
+### Frontend → Vercel
+1. Import repo → set root directory to `frontend`
+2. Framework: Next.js (auto-detected)
+3. Add environment variable: `NEXT_PUBLIC_API_URL` → your Render backend URL (e.g. `https://your-app.onrender.com`)
+
+---
+
+## Local Setup
 
 ### 1. Get API Keys
 
