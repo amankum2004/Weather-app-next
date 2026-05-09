@@ -1,6 +1,6 @@
 # WeatherNow
 
-A full-stack weather app built with Next.js and Node.js/Express.
+A full-stack weather app built with Next.js and Node.js/Express. - https://weather-app-next-pma.vercel.app/
 
 ## Stack
 
