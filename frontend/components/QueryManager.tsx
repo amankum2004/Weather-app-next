@@ -1,10 +1,12 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
-import { Plus, Trash2, Edit2, Download, ChevronDown, ChevronUp, Loader2, Check, X } from 'lucide-react';
-import { createQuery, fetchQueries, updateQuery, deleteQuery, getExportUrl } from '@/lib/api';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { Plus, Trash2, Edit2, Download, ChevronDown, ChevronUp, Loader2, Check, X, MapPin } from 'lucide-react';
+import { createQuery, fetchQueries, updateQuery, deleteQuery, getExportUrl, fetchSuggestions } from '@/lib/api';
 import type { WeatherQuery } from '@/lib/types';
+import type { Suggestion } from '@/lib/api';
 import ErrorBanner from './ErrorBanner';
+import { convertTemp } from '@/lib/units';
 
 const EXPORT_FORMATS = ['json', 'csv', 'xml', 'markdown', 'pdf'];
 
@@ -42,7 +44,6 @@ export default function QueryManager() {
 
   return (
     <div className="space-y-4">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold text-white">Saved Weather Queries</h2>
@@ -110,7 +111,104 @@ export default function QueryManager() {
   );
 }
 
-// ─── Create Form ─────────────────────────────────────────────────────────────
+// ─── Location Autocomplete Input ──────────────────────────────────────────────
+function LocationInput({
+  value,
+  onChange,
+  required,
+  focusRingColor = 'blue',
+}: {
+  value: string;
+  onChange: (val: string) => void;
+  required?: boolean;
+  focusRingColor?: 'blue' | 'yellow';
+}) {
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [showDrop, setShowDrop] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(-1);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wrapperRef = useRef<HTMLDivElement>(null);
+
+  function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const val = e.target.value;
+    onChange(val);
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    if (val.trim().length < 2) { setSuggestions([]); setShowDrop(false); return; }
+    debounceRef.current = setTimeout(async () => {
+      try {
+        const data = await fetchSuggestions(val);
+        setSuggestions(data);
+        setShowDrop(data.length > 0);
+        setActiveIdx(-1);
+      } catch { setSuggestions([]); }
+    }, 300);
+  }
+
+  function select(s: Suggestion) {
+    onChange(s.display);
+    setSuggestions([]);
+    setShowDrop(false);
+  }
+
+  function handleKeyDown(e: React.KeyboardEvent) {
+    if (!showDrop) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIdx((i) => Math.min(i + 1, suggestions.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIdx((i) => Math.max(i - 1, -1)); }
+    else if (e.key === 'Enter' && activeIdx >= 0) { e.preventDefault(); select(suggestions[activeIdx]); }
+    else if (e.key === 'Escape') { setShowDrop(false); }
+  }
+
+  useEffect(() => {
+    function handleClick(e: MouseEvent) {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) setShowDrop(false);
+    }
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, []);
+
+  const ring = focusRingColor === 'yellow' ? 'focus:ring-yellow-400' : 'focus:ring-blue-400';
+
+  return (
+    <div ref={wrapperRef} className="relative">
+      <input
+        required={required}
+        value={value}
+        onChange={handleChange}
+        onKeyDown={handleKeyDown}
+        onFocus={() => suggestions.length > 0 && setShowDrop(true)}
+        placeholder="City, zip code, landmark..."
+        autoComplete="off"
+        className={`w-full px-3 py-2 rounded-lg bg-white/10 border border-white/20 text-white placeholder-slate-500 focus:outline-none focus:ring-2 ${ring} text-sm`}
+      />
+      {showDrop && (
+        <div
+          className="absolute top-full left-0 right-0 mt-1 z-50 rounded-xl overflow-hidden shadow-2xl border border-white/10"
+          style={{ background: 'rgba(15, 23, 42, 0.97)', backdropFilter: 'blur(16px)' }}
+        >
+          {suggestions.map((s, i) => (
+            <button
+              key={`${s.lat}-${s.lon}`}
+              type="button"
+              onMouseDown={(e) => { e.preventDefault(); select(s); }}
+              onMouseEnter={() => setActiveIdx(i)}
+              className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors ${
+                i === activeIdx ? 'bg-blue-500/25' : 'hover:bg-white/5'
+              } ${i > 0 ? 'border-t border-white/5' : ''}`}
+            >
+              <MapPin className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+              <span className="text-white text-sm">{s.name}</span>
+              {(s.state || s.country) && (
+                <span className="text-slate-400 text-xs">{[s.state, s.country].filter(Boolean).join(', ')}</span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Create Form ──────────────────────────────────────────────────────────────
 function CreateQueryForm({
   onCreated,
   onCancel,
@@ -125,15 +223,16 @@ function CreateQueryForm({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!form.date_from || !form.date_to) { onError('Both dates are required.'); return; }
+    if (new Date(form.date_to) < new Date(form.date_from)) { onError('End date must be on or after start date.'); return; }
     setSaving(true);
     try {
       const result = await createQuery(form);
       onCreated(result);
     } catch (err: unknown) {
-      const msg = (err as { response?: { data?: { error?: string; details?: { msg: string }[] } } })
-        ?.response?.data?.error ||
-        (err as { response?: { data?: { details?: { msg: string }[] } } })
-          ?.response?.data?.details?.map((d) => d.msg).join(', ') ||
+      const e = err as { response?: { data?: { error?: string; details?: { msg: string }[] } } };
+      const msg = e?.response?.data?.error ||
+        e?.response?.data?.details?.map((d) => d.msg).join(', ') ||
         'Failed to create query.';
       onError(msg);
     } finally {
@@ -147,13 +246,7 @@ function CreateQueryForm({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="sm:col-span-2">
           <label className="text-slate-400 text-xs mb-1 block">Location *</label>
-          <input
-            required
-            value={form.location}
-            onChange={(e) => setForm({ ...form, location: e.target.value })}
-            placeholder="City, zip code, landmark..."
-            className="w-full px-3 py-2 rounded-lg bg-white/10 border border-white/20 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-400 text-sm"
-          />
+          <LocationInput required value={form.location} onChange={(v) => setForm({ ...form, location: v })} />
         </div>
         <div>
           <label className="text-slate-400 text-xs mb-1 block">Date From *</label>
@@ -166,7 +259,7 @@ function CreateQueryForm({
           />
         </div>
         <div>
-          <label className="text-slate-400 text-xs mb-1 block">Date To *</label>
+          <label className="text-slate-400 text-xs mb-1 block">Date To * <span className="text-slate-500">(max 14 days)</span></label>
           <input
             required
             type="date"
@@ -196,7 +289,7 @@ function CreateQueryForm({
           className="flex items-center gap-2 px-4 py-2 bg-blue-500 hover:bg-blue-600 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition"
         >
           {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-          Save Query
+          {saving ? 'Fetching weather...' : 'Save Query'}
         </button>
       </div>
     </form>
@@ -225,6 +318,7 @@ function EditQueryForm({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (new Date(form.date_to) < new Date(form.date_from)) { onError('End date must be on or after start date.'); return; }
     setSaving(true);
     try {
       const result = await updateQuery(query.id, form);
@@ -243,11 +337,7 @@ function EditQueryForm({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="sm:col-span-2">
           <label className="text-slate-400 text-xs mb-1 block">Location</label>
-          <input
-            value={form.location}
-            onChange={(e) => setForm({ ...form, location: e.target.value })}
-            className="w-full px-3 py-2 rounded-lg bg-white/10 border border-white/20 text-white focus:outline-none focus:ring-2 focus:ring-yellow-400 text-sm"
-          />
+          <LocationInput focusRingColor="yellow" value={form.location} onChange={(v) => setForm({ ...form, location: v })} />
         </div>
         <div>
           <label className="text-slate-400 text-xs mb-1 block">Date From</label>
@@ -255,7 +345,7 @@ function EditQueryForm({
             className="w-full px-3 py-2 rounded-lg bg-white/10 border border-white/20 text-white focus:outline-none focus:ring-2 focus:ring-yellow-400 text-sm" />
         </div>
         <div>
-          <label className="text-slate-400 text-xs mb-1 block">Date To</label>
+          <label className="text-slate-400 text-xs mb-1 block">Date To <span className="text-slate-500">(max 14 days)</span></label>
           <input type="date" value={form.date_to} min={form.date_from} onChange={(e) => setForm({ ...form, date_to: e.target.value })}
             className="w-full px-3 py-2 rounded-lg bg-white/10 border border-white/20 text-white focus:outline-none focus:ring-2 focus:ring-yellow-400 text-sm" />
         </div>
@@ -272,7 +362,7 @@ function EditQueryForm({
         <button type="submit" disabled={saving}
           className="flex items-center gap-2 px-4 py-2 bg-yellow-500 hover:bg-yellow-600 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition">
           {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-          Update
+          {saving ? 'Updating...' : 'Update'}
         </button>
       </div>
     </form>
@@ -324,7 +414,8 @@ function QueryCard({
               <thead>
                 <tr className="text-slate-400 text-xs">
                   <th className="text-left pb-2 pr-4">Date</th>
-                  <th className="text-left pb-2 pr-4">Temp (°F)</th>
+                  <th className="text-left pb-2 pr-4">Temp (°C)</th>
+                  <th className="text-left pb-2 pr-4">Feels Like</th>
                   <th className="text-left pb-2 pr-4">Description</th>
                   <th className="text-left pb-2 pr-4">Humidity</th>
                   <th className="text-left pb-2">Wind</th>
@@ -334,10 +425,11 @@ function QueryCard({
                 {results.map((r) => (
                   <tr key={r.date} className="border-t border-white/5 text-slate-300">
                     <td className="py-1.5 pr-4">{r.date}</td>
-                    <td className="py-1.5 pr-4">{Math.round(r.temp)}°</td>
+                    <td className="py-1.5 pr-4">{Math.round(convertTemp(r.temp, 'C'))}°C</td>
+                    <td className="py-1.5 pr-4">{Math.round(convertTemp(r.feels_like, 'C'))}°C</td>
                     <td className="py-1.5 pr-4 capitalize">{r.description}</td>
                     <td className="py-1.5 pr-4">{r.humidity}%</td>
-                    <td className="py-1.5">{Math.round(r.wind_speed)} mph</td>
+                    <td className="py-1.5">{r.wind_speed.toFixed(1)} m/s</td>
                   </tr>
                 ))}
               </tbody>
@@ -347,8 +439,9 @@ function QueryCard({
       )}
 
       {expanded && results.length === 0 && (
-        <div className="border-t border-white/10 p-4 text-slate-400 text-sm text-center">
-          No forecast data available for this date range (OpenWeather free tier covers ~5 days forward).
+        <div className="border-t border-white/10 p-4 text-center space-y-1">
+          <p className="text-slate-400 text-sm">No forecast data for this date range.</p>
+          <p className="text-slate-500 text-xs">The free OpenWeather tier only covers the next ~5 days. Try a date range starting today or tomorrow.</p>
         </div>
       )}
     </div>

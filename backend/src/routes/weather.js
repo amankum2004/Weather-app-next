@@ -161,6 +161,10 @@ router.post(
       if (new Date(val) < new Date(req.body.date_from)) {
         throw new Error('date_to must be on or after date_from');
       }
+      const diffDays = (new Date(val) - new Date(req.body.date_from)) / (1000 * 60 * 60 * 24);
+      if (diffDays > 14) {
+        throw new Error('Date range cannot exceed 14 days');
+      }
       return true;
     }),
     body('notes').optional().isString(),
@@ -174,13 +178,14 @@ router.post(
       const weatherData = await getWeatherForDateRange(coords.lat, coords.lon, date_from, date_to);
 
       const db = getDb();
+      const locationResolved = `${coords.name}${coords.state ? ', ' + coords.state : ''}, ${coords.country}`;
       const stmt = db.prepare(`
         INSERT INTO weather_queries (location, location_resolved, lat, lon, date_from, date_to, weather_data, notes)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `);
       const result = stmt.run(
         location,
-        `${coords.name}${coords.state ? ', ' + coords.state : ''}, ${coords.country}`,
+        locationResolved,
         coords.lat,
         coords.lon,
         date_from,
@@ -189,14 +194,8 @@ router.post(
         notes || null
       );
 
-      res.status(201).json({
-        id: result.lastInsertRowid,
-        location_resolved: `${coords.name}, ${coords.country}`,
-        coords,
-        date_from,
-        date_to,
-        weather: weatherData,
-      });
+      const created = db.prepare('SELECT * FROM weather_queries WHERE id = ?').get(result.lastInsertRowid);
+      res.status(201).json({ ...created, weather_data: JSON.parse(created.weather_data) });
     } catch (err) {
       const status = err.message.includes('not found') ? 404 : 500;
       res.status(status).json({ error: err.message });
@@ -243,6 +242,10 @@ router.put(
 
     if (new Date(newDateTo) < new Date(newDateFrom)) {
       return res.status(400).json({ error: 'date_to must be on or after date_from' });
+    }
+    const diffDays = (new Date(newDateTo) - new Date(newDateFrom)) / (1000 * 60 * 60 * 24);
+    if (diffDays > 14) {
+      return res.status(400).json({ error: 'Date range cannot exceed 14 days' });
     }
 
     try {
