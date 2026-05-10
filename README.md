@@ -13,7 +13,7 @@ A full-stack weather app built with Next.js and Node.js/Express. - https://weath
 ## Deployment
 
 ### Backend → Render
-1. New Web Service → connect your repo
+1. New Web Service → connect your repository
 2. Set root directory to `backend`
 3. Build command: `npm install`
 4. Start command: `npm start`
